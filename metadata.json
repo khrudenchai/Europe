@@ -1,0 +1,6 @@
+{
+  "name": "สื่อการเรียนรู้ วิชาสังคมศึกษาฯ ส22103 ทวีปยุโรป ม.2",
+  "description": "สื่อการเรียนการสอนเชิงโต้ตอบ วิชาสังคมศึกษาฯ รหัส ส22103 ชั้น ม.2 หน่วยการเรียนรู้ เรื่อง ทวีปยุโรป",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AR Landform & Resource Explorer</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body class="bg-black text-white font-sans overflow-hidden select-none">
+  <!-- Video Feed -->
+  <video id="webcam" class="absolute inset-0 w-full h-full object-cover -scale-x-100 z-0" autoplay playsinline></video>
+  <!-- Three.js Canvas -->
+  <canvas id="ar-canvas" class="absolute inset-0 w-full h-full z-10 pointer-events-none"></canvas>
+
+  <!-- UI Overlay -->
+  <div class="absolute inset-0 z-20 flex flex-col justify-between p-4 pointer-events-none">
+    <!-- Header -->
+    <div class="bg-black/60 backdrop-blur-md p-4 rounded-2xl border border-white/20 flex items-center justify-between pointer-events-auto shadow-xl">
+      <div>
+        <span class="text-xs bg-blue-500 text-white px-2.5 py-0.5 rounded-full font-bold">AR Game 1</span>
+        <h1 class="text-sm font-bold mt-1">AR Landform & Resource Explorer</h1>
+        <p class="text-[11px] text-slate-300">จีบนิ้ว (Pinch 🤏) เพื่อหยิบและวางโมเดล 3D ลงบนภูมิภาคให้ถูกต้อง (0/3)</p>
+      </div>
+      <div id="score-badge" class="bg-blue-600 px-3 py-1.5 rounded-xl text-xs font-bold shadow">
+        คะแนน: <span id="score-text">0</span> / 3
+      </div>
+    </div>
+
+    {/* Hand status indicator */}
+    <div class="flex justify-center">
+      <div id="status-hint" class="bg-black/50 backdrop-blur-md px-4 py-2 rounded-full text-xs text-yellow-300 border border-yellow-500/30">
+        🖐️ กำลังเปิดกล้องตรวจจับมือ... กรุณายื่นมือหน้ากล้อง
+      </div>
+    </div>
+
+    <!-- Footer Instructions -->
+    <div class="bg-black/60 backdrop-blur-md p-3 rounded-xl border border-white/10 text-center text-xs text-slate-300 pointer-events-auto">
+      เป้าหมาย: หยิบ 🏔️ Fjord, ⛏️ Iron Ore, 🌊 Polder Block ไปวางยังจุดหมายบนแผนที่ยุโรป
+    </div>
+  </div>
+
+  {/* Completion Modal */}
+  <div id="completion-modal" class="absolute inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 hidden pointer-events-auto">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-sm w-full text-center space-y-4 shadow-2xl">
+      <div class="w-16 h-16 bg-emerald-500/20 text-emerald-400 rounded-2xl mx-auto flex items-center justify-center text-2xl font-bold">🎉</div>
+      <h2 class="text-xl font-bold text-white">Mission Complete!</h2>
+      <p class="text-xs text-slate-300">ยอดเยี่ยมมาก! คุณเรียนรู้และวางตำแหน่งลักษณะทางกายภาพทวีปยุโรปสำเร็จ</p>
+      <button 
+        onclick="returnToLesson()"
+        class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-xl text-xs shadow-lg transition"
+      >
+        กลับสู่บทเรียน
+      </button>
+    </div>
+  </div>
+
+  <script>
+    let scene, camera, renderer;
+    let items = [];
+    let targets = [];
+    let score = 0;
+    let heldItem = null;
+    let pinchPoint = { x: 0, y: 0, active: false };
+
+    const videoElement = document.getElementById('webcam');
+    const canvasElement = document.getElementById('ar-canvas');
+    const scoreText = document.getElementById('score-text');
+    const statusHint = document.getElementById('status-hint');
+    const completionModal = document.getElementById('completion-modal');
+
+    function initThree() {
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+      camera.position.z = 5;
+
+      renderer = new THREE.WebGLRenderer({ canvas: canvasElement, alpha: true, antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(window.devicePixelRatio);
+
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+      scene.add(ambientLight);
+      const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+      dirLight.position.set(5, 10, 7);
+      scene.add(dirLight);
+
+      // Create 3 Target Zones on map plane
+      const targetData = [
+        { name: 'Norway Fjord', pos: new THREE.Vector3(-1.2, 1.2, 0), color: 0x3b82f6 },
+        { name: 'Kiruna Iron', pos: new THREE.Vector3(0, 1.2, 0), color: 0x10b981 },
+        { name: 'Netherlands Polder', pos: new THREE.Vector3(1.2, 1.2, 0), color: 0xf59e0b }
+      ];
+
+      targetData.forEach((t, i) => {
+        const geom = new THREE.RingGeometry(0.3, 0.38, 32);
+        const mat = new THREE.MeshBasicMaterial({ color: t.color, side: THREE.DoubleSide, wireframe: true });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.position.copy(t.pos);
+        mesh.userData = { id: i, name: t.name, filled: false };
+        scene.add(mesh);
+        targets.push(mesh);
+      });
+
+      // Create 3 Floating 3D Items
+      const itemData = [
+        { name: 'Fjord Mountain', pos: new THREE.Vector3(-1.2, -1.2, 0), geom: new THREE.ConeGeometry(0.3, 0.6, 4), color: 0x3b82f6, targetId: 0 },
+        { name: 'Iron Ore', pos: new THREE.Vector3(0, -1.2, 0), geom: new THREE.BoxGeometry(0.4, 0.4, 0.4), color: 0x10b981, targetId: 1 },
+        { name: 'Polder Block', pos: new THREE.Vector3(1.2, -1.2, 0), geom: new THREE.CylinderGeometry(0.3, 0.3, 0.3, 16), color: 0xf59e0b, targetId: 2 }
+      ];
+
+      itemData.forEach((item, i) => {
+        const mat = new THREE.MeshStandardMaterial({ color: item.color, roughness: 0.3 });
+        const mesh = new THREE.Mesh(item.geom, mat);
+        mesh.position.copy(item.pos);
+        mesh.userData = { id: i, targetId: item.targetId, initialPos: item.pos.clone(), placed: false };
+        scene.add(mesh);
+        items.push(mesh);
+      });
+
+      animate();
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      // Rotate floating items if not held
+      items.forEach(item => {
+        if (!item.userData.placed && item !== heldItem) {
+          item.rotation.x += 0.01;
+          item.rotation.y += 0.01;
+        }
+      });
+
+      // If holding item, follow pinch cursor
+      if (heldItem && pinchPoint.active) {
+        // Convert screen normalized coords to 3D plane
+        const vector = new THREE.Vector3(pinchPoint.x, pinchPoint.y, 0.5);
+        vector.unproject(camera);
+        const dir = vector.sub(camera.position).normalize();
+        const distance = -camera.position.z / dir.z;
+        const pos = camera.position.clone().add(dir.multiplyScalar(distance));
+        heldItem.position.copy(pos);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    // MediaPipe Hands Setup
+    function onResults(results) {
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        statusHint.innerText = "✨ ตรวจพบมือแล้ว! ใช้ท่าจีบนิ้ว (Pinch 🤏) หยิบวัตถุ";
+        statusHint.className = "bg-emerald-900/60 backdrop-blur-md px-4 py-2 rounded-full text-xs text-emerald-300 border border-emerald-500/30";
+
+        const landmarks = results.multiHandLandmarks[0];
+        const thumbTip = landmarks[4];
+        const indexTip = landmarks[8];
+
+        // Screen coords (mirrored video)
+        const x = (1 - indexTip.x) * 2 - 1;
+        const y = -(indexTip.y * 2 - 1);
+
+        pinchPoint.x = x;
+        pinchPoint.y = y;
+
+        // Distance check between thumb #4 and index #8
+        const dx = thumbTip.x - indexTip.x;
+        const dy = thumbTip.y - indexTip.y;
+        const dz = thumbTip.z - indexTip.z;
+        const dist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+
+        const isPinching = dist < 0.06;
+        pinchPoint.active = isPinching;
+
+        if (isPinching) {
+          if (!heldItem) {
+            // Find closest unplaced item
+            for (let item of items) {
+              if (!item.userData.placed) {
+                const screenPos = item.position.clone().project(camera);
+                const pDist = Math.hypot(screenPos.x - x, screenPos.y - y);
+                if (pDist < 0.4) {
+                  heldItem = item;
+                  break;
+                }
+              }
+            }
+          }
+        } else {
+          // Release item
+          if (heldItem) {
+            // Check if dropped near target
+            let target = targets[heldItem.userData.targetId];
+            const distToTarget = heldItem.position.distanceTo(target.position);
+            if (distToTarget < 0.8) {
+              heldItem.position.copy(target.position);
+              heldItem.userData.placed = true;
+              target.material.color.setHex(0x10b981);
+              score++;
+              scoreText.innerText = score;
+
+              if (score === 3) {
+                completionModal.classList.remove('hidden');
+              }
+            } else {
+              heldItem.position.copy(heldItem.userData.initialPos);
+            }
+            heldItem = null;
+          }
+        }
+      } else {
+        statusHint.innerText = "🖐️ กรุณายื่นมือเข้ามาในกล้อง";
+        statusHint.className = "bg-black/50 backdrop-blur-md px-4 py-2 rounded-full text-xs text-yellow-300 border border-yellow-500/30";
+      }
+    }
+
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.6,
+      minTrackingConfidence: 0.6
+    });
+    hands.onResults(onResults);
+
+    const cameraUtils = new Camera(videoElement, {
+      onFrame: async () => {
+        await hands.send({ image: videoElement });
+      },
+      width: 640,
+      height: 480
+    });
+    cameraUtils.start();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function returnToLesson() {
+      window.parent.postMessage({ status: "completed", topic: "physical", score: 100 }, "*");
+    }
+
+    initThree();
+  </script>
+</body>
+</html>
