@@ -9,7 +9,7 @@ import {
   BookOpen, Award, User, Volume2, VolumeX, ArrowLeft, CheckCircle2, 
   XCircle, HelpCircle, RefreshCw, Layers, Globe, Compass, Users, 
   Building2, ShieldAlert, Leaf, ChevronRight, ChevronLeft, Play, Sparkles,
-  MapPin, Clock, BarChart3, PieChart, CheckSquare, Send, Camera, Flame
+  MapPin, Clock, BarChart3, PieChart, CheckSquare, Send, Flame
 } from 'lucide-react';
 
 interface StudentInfo {
@@ -260,7 +260,6 @@ export default function App() {
   const [currentView, setCurrentView] = useState<'home' | 'lesson' | 'flashcards' | 'quiz'>('home');
   const [activeLessonId, setActiveLessonId] = useState<number>(1);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
-  const [arGameUrl, setArGameUrl] = useState<string | null>(null);
 
   const [progress, setProgress] = useState<UserProgress>(() => {
     const saved = localStorage.getItem('europe_progress');
@@ -273,23 +272,6 @@ export default function App() {
       6: { studied: false, quizCompleted: false, score: 0, totalQuestions: 10 },
     };
   });
-
-  // Listen to postMessage from AR games
-  useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      if (event.data && event.data.status === 'completed') {
-        soundManager.playCorrect();
-        setArGameUrl(null);
-        // Mark lesson and quiz as completed
-        setProgress(prev => ({
-          ...prev,
-          [activeLessonId]: { ...prev[activeLessonId], studied: true, quizCompleted: true, score: activeLessonId === 1 ? 5 : 10 }
-        }));
-      }
-    };
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, [activeLessonId]);
 
   // Save student & progress to localStorage
   useEffect(() => {
@@ -555,7 +537,6 @@ export default function App() {
             onBack={() => setCurrentView('home')}
             onOpenFlashCards={() => setCurrentView('flashcards')}
             onStartQuiz={() => setCurrentView('quiz')}
-            onOpenAR={() => setArGameUrl(`/ar/topic${activeLessonId}.html`)}
             progress={progress[activeLessonId]}
             markStudied={() => {
               setProgress(prev => ({
@@ -580,31 +561,6 @@ export default function App() {
           />
         ) : null}
       </main>
-
-      {/* AR GAME MODAL IFRAME OVERLAY */}
-      {arGameUrl && (
-        <div className="fixed inset-0 z-50 bg-black/95 flex flex-col">
-          <div className="bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center justify-between">
-            <span className="text-xs font-bold text-white flex items-center space-x-2">
-              <Sparkles className="w-4 h-4 text-yellow-400" />
-              <span>โหมดเกม AR เชิงโต้ตอบ (WebAR Camera)</span>
-            </span>
-            <button
-              onClick={() => setArGameUrl(null)}
-              className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-1.5 rounded-xl transition"
-            >
-              ปิดเกม AR X
-            </button>
-          </div>
-          <div className="flex-1 relative">
-            <iframe 
-              src={arGameUrl} 
-              className="absolute inset-0 w-full h-full border-0"
-              allow="camera; microphone"
-            />
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -910,7 +866,6 @@ function LessonInteractiveView({
   onBack, 
   onOpenFlashCards, 
   onStartQuiz, 
-  onOpenAR,
   progress, 
   markStudied 
 }: { 
@@ -918,7 +873,6 @@ function LessonInteractiveView({
   onBack: () => void; 
   onOpenFlashCards: () => void; 
   onStartQuiz: () => void; 
-  onOpenAR: () => void;
   progress: LessonProgress; 
   markStudied: () => void; 
 }) {
@@ -947,13 +901,6 @@ function LessonInteractiveView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={onOpenAR}
-            className="flex items-center space-x-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-md shadow-indigo-500/20 transition"
-          >
-            <Sparkles className="w-4 h-4 text-yellow-300" />
-            <span>🎮 เล่นเกม AR ทบทวน</span>
-          </button>
           <button
             onClick={onOpenFlashCards}
             className="flex items-center space-x-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold px-3.5 py-2 rounded-xl border border-amber-200 transition"
@@ -1051,40 +998,86 @@ function LessonInteractiveView({
         )}
 
         {/* Bottom Navigation between steps & Quiz CTA */}
-        <div className="mt-10 pt-6 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center space-x-2 w-full sm:w-auto">
-            {activeStep > 1 && (
-              <button
-                onClick={() => setActiveStep(activeStep - 1)}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition flex items-center space-x-1"
-              >
-                <ChevronLeft className="w-4 h-4" />
-                <span>ขั้นตอนก่อนหน้า</span>
-              </button>
-            )}
-            {activeStep < 3 && (
-              <button
-                onClick={() => setActiveStep(activeStep + 1)}
-                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition flex items-center space-x-1 ml-auto sm:ml-0"
-              >
-                <span>ขั้นตอนถัดไป</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            )}
-          </div>
+        {(() => {
+          // Determine if current step interactive exercise is completed
+          let isStepCompleted = true;
+          if (lessonId === 1) {
+            if (activeStep === 1) isStepCompleted = Boolean(quizSubmitted['s1_q1'] && quizSubmitted['s1_q2']);
+            else if (activeStep === 2) isStepCompleted = Boolean(quizSubmitted['s2_q1']);
+            else if (activeStep === 3) isStepCompleted = Boolean(quizSubmitted['t1_s3']);
+          } else if (lessonId === 2) {
+            if (activeStep === 1) isStepCompleted = Boolean(quizSubmitted['t2_s1_q1'] && quizSubmitted['t2_s1_q2']);
+            else if (activeStep === 2) isStepCompleted = true;
+            else if (activeStep === 3) isStepCompleted = Boolean(quizSubmitted['t2_q1']);
+          } else if (lessonId === 3) {
+            if (activeStep === 1) isStepCompleted = Boolean(quizSubmitted['t3_s1_nordic'] || quizSubmitted['t3_s1_alpine'] || quizSubmitted['t3_s1_mediterranean']);
+            else if (activeStep === 2) isStepCompleted = Boolean(quizSubmitted['t3_s2_lang'] && quizSubmitted['t3_s2_religion'] && quizSubmitted['t3_s2_urban'] && quizSubmitted['t3_s2_migration']);
+            else if (activeStep === 3) isStepCompleted = Boolean(quizSubmitted['t3_q1']);
+          } else if (lessonId === 4) {
+            if (activeStep === 1) isStepCompleted = true;
+            else if (activeStep === 2) isStepCompleted = true;
+            else if (activeStep === 3) isStepCompleted = Boolean(quizSubmitted['t4_q1']);
+          } else if (lessonId === 5) {
+            if (activeStep === 1) isStepCompleted = true;
+            else if (activeStep === 2) isStepCompleted = true;
+            else if (activeStep === 3) isStepCompleted = Boolean(quizSubmitted['t5_q1']);
+          } else if (lessonId === 6) {
+            if (activeStep === 1) isStepCompleted = true;
+            else if (activeStep === 2) isStepCompleted = true;
+            else if (activeStep === 3) isStepCompleted = Boolean(quizSubmitted['t6_q1']);
+          }
 
-          <div className="w-full sm:w-auto">
-            {activeStep === 3 && (
-              <button
-                onClick={onStartQuiz}
-                className="w-full sm:w-auto bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold py-3 px-6 rounded-xl text-xs shadow-lg shadow-emerald-500/25 transition flex items-center justify-center space-x-2"
-              >
-                <Award className="w-4 h-4" />
-                <span>ทำแบบทดสอบเก็บคะแนนประจำบทเรียน</span>
-              </button>
-            )}
-          </div>
-        </div>
+          return (
+            <div className="mt-10 pt-6 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center space-x-2 w-full sm:w-auto">
+                {activeStep > 1 && (
+                  <button
+                    onClick={() => setActiveStep(activeStep - 1)}
+                    className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition flex items-center space-x-1"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>ขั้นตอนก่อนหน้า</span>
+                  </button>
+                )}
+                {activeStep < 3 && (
+                  <div className="relative group">
+                    <button
+                      disabled={!isStepCompleted}
+                      onClick={() => {
+                        if (isStepCompleted) setActiveStep(activeStep + 1);
+                      }}
+                      className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition flex items-center space-x-1 ml-auto sm:ml-0 ${
+                        isStepCompleted
+                          ? 'bg-slate-900 hover:bg-slate-800 text-white cursor-pointer'
+                          : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                      }`}
+                    >
+                      <span>ขั้นตอนถัดไป</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    {!isStepCompleted && (
+                      <div className="absolute bottom-full mb-2 left-0 sm:left-auto sm:right-0 bg-slate-900 text-white text-[10px] px-3 py-1.5 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition pointer-events-none whitespace-nowrap z-50">
+                        ⚠️ กรุณาทำและตรวจกิจกรรมเชิงโต้ตอบในขั้นตอนนี้ให้เสร็จก่อน จึงจะไปขั้นตอนถัดไปได้
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="w-full sm:w-auto">
+                {activeStep === 3 && (
+                  <button
+                    onClick={onStartQuiz}
+                    className="w-full sm:w-auto bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold py-3 px-6 rounded-xl text-xs shadow-lg shadow-emerald-500/25 transition flex items-center justify-center space-x-2"
+                  >
+                    <Award className="w-4 h-4" />
+                    <span>ทำแบบทดสอบเก็บคะแนนประจำบทเรียน</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
@@ -1246,7 +1239,7 @@ function Topic1Content({ step, quizAnswers, quizSubmitted, setQuizAnswers, setQu
           <div className="bg-blue-50 border border-blue-100 rounded-2xl p-5">
             <h3 className="text-base font-bold text-blue-900 mb-2 flex items-center space-x-2">
               <Globe className="w-5 h-5 text-blue-600" />
-              <span>Step 1: Hook & Interactive Map (ที่ตั้งและอาณาเขตยูเรเชีย)</span>
+              <span>ที่ตั้งและอาณาเขตยูเรเซีย</span>
             </h3>
             <p className="text-xs sm:text-sm text-blue-800 leading-relaxed">
               คลิกการ์ดแต่ละภูมิภาคเพื่อฟังเสียงบรรยายพิกัดและแสดงภาพแผนที่เฉพาะของแต่ละภูมิภาค จากนั้นคลิกที่ภาพเพื่อเปิดซูมดูแบบเต็มจอ
@@ -3844,6 +3837,11 @@ function Topic2Content({ step, quizAnswers, quizSubmitted, setQuizAnswers, setQu
 // ----------------------------------------------------
 function Topic3Content({ step, quizAnswers, quizSubmitted, setQuizAnswers, setQuizSubmitted }: any) {
   const [activeGroup, setActiveGroup] = useState<'nordic' | 'alpine' | 'mediterranean'>('nordic');
+  const [activeSubTab, setActiveSubTab] = useState<'lang' | 'religion' | 'urban' | 'migration'>('lang');
+  const [ethnicModalUrl, setEthnicModalUrl] = useState<string | null>(null);
+  const [isEthnicZoomed, setIsEthnicZoomed] = useState<boolean>(false);
+
+  const ethnicImgUrl = "https://scontent.fbkk7-3.fna.fbcdn.net/v/t39.30808-6/938721674_29920125284250347_6077681548211986349_n.jpg?stp=cp6_dst-jpg_tt6&cstp=mx816x824&ctp=s816x824&_nc_cat=111&_nc_map=urlgen_bucketless&ccb=1-7&_nc_sid=127cfc&_nc_eui2=AeHQwryKSCHxClLE_V4YU9G-SsfRfxkeRp9Kx9F_GR5Gn8gZE6MEDpFww8EkjraOyxTdRAriu0jOp9yMcH6h5TdU&_nc_ohc=uEFPCM0O5rcQ7kNvwGe9HrU&_nc_oc=AdoTQ3jSSg9Uw20G0OLNx1J4ni6SRm1baDUuHw80XJunt_BilXClnOkSutbGmXc7UnQ&_nc_zt=23&_nc_ht=scontent.fbkk7-3.fna&_nc_gid=sRH1QbwZ_gcufEDUkwd2-w&_nc_ss=7b3a8&oh=00_AQUudJartbrS7tmHgvGrMqzI7ndAx-q8Grrd2TMYDZTjhA&oe=6B2FE544";
 
   return (
     <div className="space-y-6">
@@ -3852,7 +3850,7 @@ function Topic3Content({ step, quizAnswers, quizSubmitted, setQuizAnswers, setQu
           <div className="bg-purple-50 border border-purple-100 rounded-2xl p-5">
             <h3 className="text-base font-bold text-purple-900 mb-2 flex items-center space-x-2">
               <Building2 className="w-5 h-5 text-purple-600" />
-              <span>Step 1: Cultural Identity Explorer (เชื้อชาติ ภาษา และศาสนา)</span>
+              <span>เชื้อชาติ ภาษา และศาสนา</span>
             </h3>
             <p className="text-xs sm:text-sm text-purple-800 leading-relaxed">
               ประชากรส่วนใหญ่เป็นกลุ่มชาติพันธุ์ <strong>คอเคซอยด์</strong> แบ่งเป็นกลุ่มย่อย และใช้ตระกูลภาษาอินโด-ยุโรเปียน ส่วนใหญ่นับถือศาสนาคริสต์
@@ -3877,23 +3875,224 @@ function Topic3Content({ step, quizAnswers, quizSubmitted, setQuizAnswers, setQu
             ))}
           </div>
 
-          <div className="p-5 bg-slate-50 border border-slate-200 rounded-2xl">
+          <div className="p-5 bg-slate-50 border border-slate-200 rounded-2xl space-y-4">
             {activeGroup === 'nordic' && (
-              <div>
+              <div className="space-y-3">
                 <h4 className="font-bold text-sm text-purple-900 mb-1">❄️ กลุ่มชาติพันธุ์นอร์ดิก (Nordic)</h4>
                 <p className="text-xs text-slate-600">รูปร่างสูงใหญ่ ผมสีทอง ตาสีฟ้า อาศัยอยู่แถบยุโรปเหนือ (สแกนดิเนเวีย ไอซ์แลนด์) พูดภาษากลุ่มเจอรมนิกเหนือ</p>
+                
+                {/* Interactive Trait Check */}
+                <div className="p-4 bg-white rounded-xl border border-purple-100 space-y-2">
+                  <span className="text-xs font-bold text-purple-900">🎯 กิจกรรมโต้ตอบ: ลักษณะเด่นข้อใดถูกต้องที่สุดสำหรับกลุ่มนอร์ดิก?</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { text: "รูปร่างสูงใหญ่ ผมสีทอง ตาสีฟ้า ยุโรปเหนือ", correct: true },
+                      { text: "รูปร่างสัดส่วนพอดี ผิวคล้ำ ผมและตาสีดำ", correct: false },
+                    ].map((opt, oIdx) => {
+                      const ansKey = 't3_s1_nordic';
+                      const isSelected = quizAnswers[ansKey] === oIdx;
+                      const isSubmitted = quizSubmitted[ansKey];
+                      let btnC = "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100";
+                      if (isSubmitted) {
+                        if (opt.correct) btnC = "bg-emerald-100 border-emerald-300 text-emerald-900 font-bold";
+                        else if (isSelected) btnC = "bg-rose-100 border-rose-300 text-rose-900";
+                      } else if (isSelected) {
+                        btnC = "bg-purple-50 border-purple-300 text-purple-900 font-bold";
+                      }
+                      return (
+                        <button
+                          key={oIdx}
+                          disabled={isSubmitted}
+                          onClick={() => setQuizAnswers({ ...quizAnswers, [ansKey]: oIdx })}
+                          className={`p-2.5 rounded-xl border text-left text-xs transition ${btnC}`}
+                        >
+                          {opt.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!quizSubmitted['t3_s1_nordic'] && quizAnswers['t3_s1_nordic'] !== undefined && (
+                    <button
+                      onClick={() => {
+                        setQuizSubmitted({ ...quizSubmitted, t3_s1_nordic: true });
+                        if (quizAnswers['t3_s1_nordic'] === 0) soundManager.playCorrect();
+                        else soundManager.playWrong();
+                      }}
+                      className="bg-purple-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    >
+                      ตรวจคำตอบ
+                    </button>
+                  )}
+                  {quizSubmitted['t3_s1_nordic'] && (
+                    <p className={`text-xs font-semibold ${quizAnswers['t3_s1_nordic'] === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {quizAnswers['t3_s1_nordic'] === 0 ? '🎉 ถูกต้องครับ! กลุ่มนอร์ดิกมีรูปร่างสูงใหญ่ ผมสีทอง ตาสีฟ้า พบมากในยุโรปเหนือ' : '❌ ไม่ถูกต้อง คำตอบที่ถูกต้องคือ รูปร่างสูงใหญ่ ผมสีทอง ตาสีฟ้า ยุโรปเหนือ'}
+                    </p>
+                  )}
+                </div>
+
+                <div
+                  onClick={() => {
+                    setIsEthnicZoomed(false);
+                    setEthnicModalUrl(ethnicImgUrl);
+                  }}
+                  className="w-full rounded-xl overflow-hidden bg-white border border-slate-200 relative group cursor-pointer"
+                >
+                  <img
+                    src={ethnicImgUrl}
+                    alt="กลุ่มชาติพันธุ์นอร์ดิก แอลไพน์ และเมดิเตอร์เรเนียน"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-[380px] object-contain mx-auto transition duration-300"
+                  />
+                  <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
+                    <span className="bg-purple-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow">🔍 คลิกดูภาพเต็มจอ</span>
+                  </div>
+                </div>
               </div>
             )}
             {activeGroup === 'alpine' && (
-              <div>
+              <div className="space-y-3">
                 <h4 className="font-bold text-sm text-purple-900 mb-1">⛰️ กลุ่มชาติพันธุ์แอลไพน์ (Alpine)</h4>
                 <p className="text-xs text-slate-600">รูปร่างปานกลาง ผมสีน้ำตาล ตาสีเข้ม อาศัยบริเวณยุโรปกลางและรอบเทือกเขาแอลป์ พูดภาษากลุ่มเยอรมนิกและสลาวิก</p>
+                
+                {/* Interactive Trait Check */}
+                <div className="p-4 bg-white rounded-xl border border-purple-100 space-y-2">
+                  <span className="text-xs font-bold text-purple-900">🎯 กิจกรรมโต้ตอบ: ลักษณะเด่นข้อใดถูกต้องที่สุดสำหรับกลุ่มแอลไพน์?</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { text: "รูปร่างปานกลาง ผมสีน้ำตาล ตาสีเข้ม รอบเทือกเขาแอลป์", correct: true },
+                      { text: "รูปร่างสูงใหญ่ ผมสีทอง ตาสีฟ้า อาศัยอยู่แถบขั้วโลก", correct: false },
+                    ].map((opt, oIdx) => {
+                      const ansKey = 't3_s1_alpine';
+                      const isSelected = quizAnswers[ansKey] === oIdx;
+                      const isSubmitted = quizSubmitted[ansKey];
+                      let btnC = "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100";
+                      if (isSubmitted) {
+                        if (opt.correct) btnC = "bg-emerald-100 border-emerald-300 text-emerald-900 font-bold";
+                        else if (isSelected) btnC = "bg-rose-100 border-rose-300 text-rose-900";
+                      } else if (isSelected) {
+                        btnC = "bg-purple-50 border-purple-300 text-purple-900 font-bold";
+                      }
+                      return (
+                        <button
+                          key={oIdx}
+                          disabled={isSubmitted}
+                          onClick={() => setQuizAnswers({ ...quizAnswers, [ansKey]: oIdx })}
+                          className={`p-2.5 rounded-xl border text-left text-xs transition ${btnC}`}
+                        >
+                          {opt.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!quizSubmitted['t3_s1_alpine'] && quizAnswers['t3_s1_alpine'] !== undefined && (
+                    <button
+                      onClick={() => {
+                        setQuizSubmitted({ ...quizSubmitted, t3_s1_alpine: true });
+                        if (quizAnswers['t3_s1_alpine'] === 0) soundManager.playCorrect();
+                        else soundManager.playWrong();
+                      }}
+                      className="bg-purple-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    >
+                      ตรวจคำตอบ
+                    </button>
+                  )}
+                  {quizSubmitted['t3_s1_alpine'] && (
+                    <p className={`text-xs font-semibold ${quizAnswers['t3_s1_alpine'] === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {quizAnswers['t3_s1_alpine'] === 0 ? '🎉 ถูกต้องครับ! กลุ่มแอลไพน์มีรูปร่างปานกลาง ผมสีน้ำตาล ตาสีเข้ม รอบเทือกเขาแอลป์' : '❌ ไม่ถูกต้อง คำตอบที่ถูกต้องคือ รูปร่างปานกลาง ผมสีน้ำตาล ตาสีเข้ม รอบเทือกเขาแอลป์'}
+                    </p>
+                  )}
+                </div>
+
+                <div
+                  onClick={() => {
+                    setIsEthnicZoomed(false);
+                    setEthnicModalUrl(ethnicImgUrl);
+                  }}
+                  className="w-full rounded-xl overflow-hidden bg-white border border-slate-200 relative group cursor-pointer"
+                >
+                  <img
+                    src={ethnicImgUrl}
+                    alt="กลุ่มชาติพันธุ์นอร์ดิก แอลไพน์ และเมดิเตอร์เรเนียน"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-[380px] object-contain mx-auto transition duration-300"
+                  />
+                  <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
+                    <span className="bg-purple-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow">🔍 คลิกดูภาพเต็มจอ</span>
+                  </div>
+                </div>
               </div>
             )}
             {activeGroup === 'mediterranean' && (
-              <div>
+              <div className="space-y-3">
                 <h4 className="font-bold text-sm text-purple-900 mb-1">☀️ กลุ่มชาติพันธุ์เมดิเตอร์เรเนียน (Mediterranean)</h4>
                 <p className="text-xs text-slate-600">รูปร่างสัดส่วนพอดี ผิวคล้ำ ผมและตาสีดำ อาศัยบริเวณยุโรปใต้ (อิตาลี สเปน กรีก) พูดภาษากลุ่มโรมานซ์</p>
+                
+                {/* Interactive Trait Check */}
+                <div className="p-4 bg-white rounded-xl border border-purple-100 space-y-2">
+                  <span className="text-xs font-bold text-purple-900">🎯 กิจกรรมโต้ตอบ: ลักษณะเด่นข้อใดถูกต้องที่สุดสำหรับกลุ่มเมดิเตอร์เรเนียน?</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { text: "รูปร่างสัดส่วนพอดี ผิวคล้ำ ผมและตาสีดำ ยุโรปใต้", correct: true },
+                      { text: "รูปร่างสูงใหญ่ ผมสีทอง ตาสีฟ้า ยุโรปเหนือ", correct: false },
+                    ].map((opt, oIdx) => {
+                      const ansKey = 't3_s1_mediterranean';
+                      const isSelected = quizAnswers[ansKey] === oIdx;
+                      const isSubmitted = quizSubmitted[ansKey];
+                      let btnC = "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100";
+                      if (isSubmitted) {
+                        if (opt.correct) btnC = "bg-emerald-100 border-emerald-300 text-emerald-900 font-bold";
+                        else if (isSelected) btnC = "bg-rose-100 border-rose-300 text-rose-900";
+                      } else if (isSelected) {
+                        btnC = "bg-purple-50 border-purple-300 text-purple-900 font-bold";
+                      }
+                      return (
+                        <button
+                          key={oIdx}
+                          disabled={isSubmitted}
+                          onClick={() => setQuizAnswers({ ...quizAnswers, [ansKey]: oIdx })}
+                          className={`p-2.5 rounded-xl border text-left text-xs transition ${btnC}`}
+                        >
+                          {opt.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!quizSubmitted['t3_s1_mediterranean'] && quizAnswers['t3_s1_mediterranean'] !== undefined && (
+                    <button
+                      onClick={() => {
+                        setQuizSubmitted({ ...quizSubmitted, t3_s1_mediterranean: true });
+                        if (quizAnswers['t3_s1_mediterranean'] === 0) soundManager.playCorrect();
+                        else soundManager.playWrong();
+                      }}
+                      className="bg-purple-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    >
+                      ตรวจคำตอบ
+                    </button>
+                  )}
+                  {quizSubmitted['t3_s1_mediterranean'] && (
+                    <p className={`text-xs font-semibold ${quizAnswers['t3_s1_mediterranean'] === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {quizAnswers['t3_s1_mediterranean'] === 0 ? '🎉 ถูกต้องครับ! กลุ่มเมดิเตอร์เรเนียนมีรูปร่างสัดส่วนพอดี ผิวคล้ำ ผมและตาสีดำ ยุโรปใต้' : '❌ ไม่ถูกต้อง คำตอบที่ถูกต้องคือ รูปร่างสัดส่วนพอดี ผิวคล้ำ ผมและตาสีดำ ยุโรปใต้'}
+                    </p>
+                  )}
+                </div>
+
+                <div
+                  onClick={() => {
+                    setIsEthnicZoomed(false);
+                    setEthnicModalUrl(ethnicImgUrl);
+                  }}
+                  className="w-full rounded-xl overflow-hidden bg-white border border-slate-200 relative group cursor-pointer"
+                >
+                  <img
+                    src={ethnicImgUrl}
+                    alt="กลุ่มชาติพันธุ์นอร์ดิก แอลไพน์ และเมดิเตอร์เรเนียน"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-[380px] object-contain mx-auto transition duration-300"
+                  />
+                  <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
+                    <span className="bg-purple-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow">🔍 คลิกดูภาพเต็มจอ</span>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -3902,15 +4101,333 @@ function Topic3Content({ step, quizAnswers, quizSubmitted, setQuizAnswers, setQu
 
       {step === 2 && (
         <div className="space-y-4 animate-fadeIn">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
-              <h4 className="font-bold text-xs text-purple-900 mb-1">⛪ ศาสนาคริสต์ในยุโรป</h4>
-              <p className="text-xs text-slate-600">ประชากรกว่า 72.2% นับถือศาสนาคริสต์ แบ่งเป็น 3 นิกายหลัก ได้แก่ โรมันคาทอลิก (ใต้และตะวันตก), โปรเตสแตนต์ (เหนือ) และออร์ทอดอกซ์ (ตะวันออก)</p>
-            </div>
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
-              <h4 className="font-bold text-xs text-rose-900 mb-1">🌍 สังคมเมืองและวิกฤตผู้ลี้ภัย</h4>
-              <p className="text-xs text-slate-600">สังคมส่วนใหญ่เป็นสังคมเมือง (Urbanization) และเผชิญกับความท้าทายด้านการอพยพย้ายถิ่นฐาน รวมถึงวิกฤตผู้ลี้ภัยจากสงครามรัสเซีย-ยูเครน</p>
-            </div>
+          {/* 4 Tabs for Topic 3 Step 2 */}
+          <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+            {[
+              { id: 'lang', label: '🗣️ ภาษา' },
+              { id: 'religion', label: '⛪ ศาสนา' },
+              { id: 'urban', label: '🏙️ การเป็นสังคมเมือง' },
+              { id: 'migration', label: '🚶 การอพยพย้ายถิ่น' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveSubTab(tab.id as any)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition ${
+                  activeSubTab === tab.id
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-5 bg-slate-50 border border-slate-200 rounded-2xl space-y-4 text-xs sm:text-sm text-slate-700 leading-relaxed">
+            {activeSubTab === 'lang' && (
+              <div className="space-y-4 animate-fadeIn">
+                <h4 className="font-bold text-sm sm:text-base text-purple-900">ภาษาในทวีปยุโรป</h4>
+                <p>ภาษาที่ใช้ในทวีปยุโรปส่วนใหญ่จัดอยู่ใน <strong>ตระกูลภาษาอินโด-ยุโรเปียน (Indo-European)</strong> ซึ่งจำแนกออกเป็น ๓ กลุ่มใหญ่ ได้แก่:</p>
+                <ul className="list-disc pl-5 space-y-2">
+                  <li><strong>กลุ่มภาษาเยอรมนิก (Germanic)</strong> แบ่งออกเป็น ๓ กลุ่มย่อย ได้แก่:
+                    <ul className="list-circle pl-5 mt-1 space-y-1 text-slate-600">
+                      <li>เยอรมนิกเหนือ: เช่น ภาษานอร์เวย์, เดนมาร์ก, ไอซ์แลนด์ และสวีเดน</li>
+                      <li>เยอรมนิกตะวันออก: ได้แก่ ภาษากอทิก</li>
+                      <li>เยอรมนิกตะวันตก: เช่น ภาษาอังกฤษ และภาษาเยอรมัน</li>
+                    </ul>
+                  </li>
+                  <li><strong>กลุ่มภาษาโรมานซ์ (Romance):</strong> เป็นกลุ่มภาษาที่ใช้ในบางประเทศแถบยุโรปตะวันตก ยุโรปใต้ และยุโรปตะวันออก เช่น ภาษาสเปน, อิตาลี, ฝรั่งเศส และโปรตุเกส</li>
+                  <li><strong>กลุ่มภาษาสลาวิก หรือสลาโวนิก (Slavic / Slavonic):</strong> เป็นกลุ่มภาษาที่ใช้ในพื้นที่ยุโรปกลางและยุโรปตะวันออกเป็นส่วนใหญ่ เช่น ภาษาที่ใช้ในประเทศโปแลนด์, รัสเซีย, ลัตเวีย, ลิทัวเนีย, เบลารุส, บัลแกเรีย, ฮังการี, มอนเตเนโกร และเซอร์เบีย</li>
+                </ul>
+
+                <h5 className="font-bold text-slate-900 pt-2">๒. กลุ่มภาษาย่อยและตระกูลภาษาอื่น ๆ</h5>
+                <p>นอกจาก ๓ กลุ่มหลักข้างต้นแล้ว ทวีปยุโรปยังมีภาษาในกลุ่มย่อยและตระกูลภาษาอื่น ๆ กระจายอยู่ตามพื้นที่ต่าง ๆ เช่น ภาษาแอลเบเนียน, กรีก, บอลติก, ฟินโน-ยูกริก, เคลติก, บาสก์, เทอร์กิก, คอเคเชียน, อิราเนียน และมองโกลิก</p>
+
+                <h5 className="font-bold text-slate-900 pt-2">๓. ประเทศที่มีภาษาราชการหลายภาษา (Multilingual Countries)</h5>
+                <p>ในบางประเทศของทวีปยุโรปมีการรับรองภาษาราชการมากกว่า ๑ ภาษา ได้แก่:</p>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600">
+                  <li><strong>ประเทศสวิตเซอร์แลนด์:</strong> มีภาษาราชการ ๔ ภาษา ได้แก่ ภาษาฝรั่งเศส, ภาษาเยอรมัน, ภาษาโรมานซ์ และภาษาอิตาลี</li>
+                  <li><strong>ประเทศเบลเยียม:</strong> มีภาษาราชการ ๓ ภาษา ได้แก่ ภาษาฝรั่งเศส, ภาษาเยอรมัน และภาษาดัตช์</li>
+                </ul>
+
+                {/* Interactive Activity: Language Grouping Check */}
+                <div className="p-4 bg-white rounded-xl border border-purple-200 space-y-3 mt-4">
+                  <span className="text-xs font-bold text-purple-900">🎯 กิจกรรมเชิงโต้ตอบ: จัดกลุ่มภาษาอังกฤษและภาษาเยอรมัน จัดอยู่ในตระกูลภาษาใด?</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { text: "กลุ่มภาษาเยอรมนิกตะวันตก (Germanic)", correct: true },
+                      { text: "กลุ่มภาษาโรมานซ์ (Romance)", correct: false },
+                    ].map((opt, oIdx) => {
+                      const ansKey = 't3_s2_lang';
+                      const isSelected = quizAnswers[ansKey] === oIdx;
+                      const isSubmitted = quizSubmitted[ansKey];
+                      let btnC = "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100";
+                      if (isSubmitted) {
+                        if (opt.correct) btnC = "bg-emerald-100 border-emerald-300 text-emerald-900 font-bold";
+                        else if (isSelected) btnC = "bg-rose-100 border-rose-300 text-rose-900";
+                      } else if (isSelected) {
+                        btnC = "bg-purple-50 border-purple-300 text-purple-900 font-bold";
+                      }
+                      return (
+                        <button
+                          key={oIdx}
+                          disabled={isSubmitted}
+                          onClick={() => setQuizAnswers({ ...quizAnswers, [ansKey]: oIdx })}
+                          className={`p-2.5 rounded-xl border text-left text-xs transition ${btnC}`}
+                        >
+                          {opt.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!quizSubmitted['t3_s2_lang'] && quizAnswers['t3_s2_lang'] !== undefined && (
+                    <button
+                      onClick={() => {
+                        setQuizSubmitted({ ...quizSubmitted, t3_s2_lang: true });
+                        if (quizAnswers['t3_s2_lang'] === 0) soundManager.playCorrect();
+                        else soundManager.playWrong();
+                      }}
+                      className="bg-purple-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    >
+                      ตรวจคำตอบ
+                    </button>
+                  )}
+                  {quizSubmitted['t3_s2_lang'] && (
+                    <p className={`text-xs font-semibold ${quizAnswers['t3_s2_lang'] === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {quizAnswers['t3_s2_lang'] === 0 ? '🎉 ถูกต้องครับ! ภาษาอังกฤษและภาษาเยอรมันจัดอยู่ในกลุ่มภาษาเยอรมนิกตะวันตก' : '❌ ไม่ถูกต้อง คำตอบที่ถูกต้องคือ กลุ่มภาษาเยอรมนิกตะวันตก'}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeSubTab === 'religion' && (
+              <div className="space-y-4 animate-fadeIn">
+                <h4 className="font-bold text-sm sm:text-base text-purple-900">ศาสนาในทวีปยุโรป</h4>
+                
+                <h5 className="font-bold text-slate-900">๑. สัดส่วนการนับถือศาสนา</h5>
+                <p>ประชากรส่วนใหญ่ในทวีปยุโรปนับถือคริสต์ศาสนา โดยมีสัดส่วนการนับถือศาสนาดังนี้:</p>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600">
+                  <li>คริสต์ศาสนา: ๗๒.๒%</li>
+                  <li>ศาสนาอื่น ๆ: ๒๑%</li>
+                  <li>ศาสนาอิสลาม: ๖.๘%</li>
+                </ul>
+
+                <h5 className="font-bold text-slate-900 pt-2">๒. คริสต์ศาสนา (ศาสนาหลักของทวีป)</h5>
+                <p>คริสต์ศาสนาในทวีปยุโรปแบ่งออกเป็น ๓ นิกายสำคัญ ได้แก่:</p>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600">
+                  <li><strong>นิกายโรมันคาทอลิก:</strong> มีศูนย์กลางอยู่ที่ นครรัฐวาติกัน (ใจกลางกรุงโรม ประเทศอิตาลี) ประชากรส่วนใหญ่นับถือในประเทศอิตาลี ฝรั่งเศส โปรตุเกส และสเปน</li>
+                  <li><strong>นิกายโปรเตสแตนต์:</strong> ประชากรส่วนใหญ่นับถือในประเทศเบลเยียม สหราชอาณาจักร และเยอรมนี</li>
+                  <li><strong>นิกายออร์ทอดอกซ์:</strong> ประชากรส่วนใหญ่นับถือในประเทศโรมาเนีย ยูเครน รัสเซีย เซอร์เบีย กรีซ และมาซิโดเนีย</li>
+                </ul>
+
+                <h5 className="font-bold text-slate-900 pt-2">๓. ศาสนาอิสลาม</h5>
+                <p>ผู้ที่นับถือศาสนาอิสลามส่วนใหญ่เป็นชนกลุ่มน้อยที่อาศัยอยู่ทางตะวันออกเฉียงใต้ของทวีปยุโรป เช่น ในประเทศบอสเนียและเฮอร์เซโกวีนา รัสเซีย และแอลเบเนีย</p>
+
+                <h5 className="font-bold text-slate-900 pt-2">๔. ศาสนาอื่น ๆ</h5>
+                <p>ศาสนาอื่น ๆ เช่น พระพุทธศาสนา และ ศาสนาพราหมณ์-ฮินดู โดยผู้นับถือส่วนใหญ่เป็นกลุ่มชาวต่างชาติที่อพยพเข้ามาใหม่ เช่น ชาวอินเดีย และชาวจีน</p>
+
+                <h5 className="font-bold text-slate-900 pt-2">๕. ศูนย์กลางทางศาสนา: นครรัฐวาติกัน</h5>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600">
+                  <li><strong>ศูนย์กลางคริสตจักร:</strong> เป็นศูนย์กลางของคริสต์ศาสนาและเป็นที่ประทับของสมเด็จพระสันตะปาปา ประมุขสูงสุดแห่งคริสตจักรโรมันคาทอลิก</li>
+                  <li><strong>ขนาดและประชากร:</strong> เป็นประเทศที่มีขนาดเล็กที่สุดและมีประชากรน้อยที่สุดในโลก โดยมีเนื้อที่ ๐.๔๔ ตารางกิโลเมตร และมีประชากรประมาณ ๑,๐00 คน</li>
+                  <li><strong>มรดกทางวัฒนธรรม:</strong> มีสถานที่และงานศิลปะทางศาสนาที่มีชื่อเสียงระดับโลก เช่น มหาวิหารเซนต์ปีเตอร์ และรูปปั้น "ปีเอตะ" ซึ่งเป็นผลงานของมีเกลันเจโล</li>
+                </ul>
+
+                {/* Interactive Activity: Religion Check */}
+                <div className="p-4 bg-white rounded-xl border border-purple-200 space-y-3 mt-4">
+                  <span className="text-xs font-bold text-purple-900">🎯 กิจกรรมเชิงโต้ตอบ: นครรัฐวาติกัน ศูนย์กลางของนิกายโรมันคาทอลิก ตั้งอยู่ภายในประเทศใด?</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { text: "ประเทศอิตาลี (กรุงโรม)", correct: true },
+                      { text: "ประเทศฝรั่งเศส", correct: false },
+                    ].map((opt, oIdx) => {
+                      const ansKey = 't3_s2_religion';
+                      const isSelected = quizAnswers[ansKey] === oIdx;
+                      const isSubmitted = quizSubmitted[ansKey];
+                      let btnC = "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100";
+                      if (isSubmitted) {
+                        if (opt.correct) btnC = "bg-emerald-100 border-emerald-300 text-emerald-900 font-bold";
+                        else if (isSelected) btnC = "bg-rose-100 border-rose-300 text-rose-900";
+                      } else if (isSelected) {
+                        btnC = "bg-purple-50 border-purple-300 text-purple-900 font-bold";
+                      }
+                      return (
+                        <button
+                          key={oIdx}
+                          disabled={isSubmitted}
+                          onClick={() => setQuizAnswers({ ...quizAnswers, [ansKey]: oIdx })}
+                          className={`p-2.5 rounded-xl border text-left text-xs transition ${btnC}`}
+                        >
+                          {opt.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!quizSubmitted['t3_s2_religion'] && quizAnswers['t3_s2_religion'] !== undefined && (
+                    <button
+                      onClick={() => {
+                        setQuizSubmitted({ ...quizSubmitted, t3_s2_religion: true });
+                        if (quizAnswers['t3_s2_religion'] === 0) soundManager.playCorrect();
+                        else soundManager.playWrong();
+                      }}
+                      className="bg-purple-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    >
+                      ตรวจคำตอบ
+                    </button>
+                  )}
+                  {quizSubmitted['t3_s2_religion'] && (
+                    <p className={`text-xs font-semibold ${quizAnswers['t3_s2_religion'] === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {quizAnswers['t3_s2_religion'] === 0 ? '🎉 ถูกต้องครับ! นครรัฐวาติกันตั้งอยู่ใจกลางกรุงโรม ประเทศอิตาลี' : '❌ ไม่ถูกต้อง คำตอบที่ถูกต้องคือ ประเทศอิตาลี'}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeSubTab === 'urban' && (
+              <div className="space-y-4 animate-fadeIn">
+                <h4 className="font-bold text-sm sm:text-base text-purple-900">การเป็นสังคมเมือง (Urbanization) ในทวีปยุโรป</h4>
+
+                <h5 className="font-bold text-slate-900">๑. ภาพรวมความเป็นสังคมเมือง</h5>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600">
+                  <li><strong>ประชากรส่วนใหญ่เป็นสังคมเมือง:</strong> ประเทศส่วนใหญ่ในทวีปยุโรปมีลักษณะเป็นสังคมเมืองมากกว่าสังคมชนบท เนื่องจากทวีปยุโรปเป็นภูมิภาคที่พัฒนาแล้ว มีความเจริญก้าวหน้าทางเทคโนโลยีและอุตสาหกรรมสูง</li>
+                  <li><strong>วิถีชีวิตและคุณภาพชีวิต:</strong> ประชากรส่วนใหญ่มีฐานะค่อนข้างดี มีการศึกษาสูง มีระเบียบวินัย ตลอดจนมีวิธีคิดและรูปแบบการดำเนินชีวิตที่ทันสมัย</li>
+                </ul>
+
+                <h5 className="font-bold text-slate-900 pt-2">๒. การเปลี่ยนแปลงของพื้นที่ชนบทสู่สังคมเมือง</h5>
+                <ul className="list-disc pl-5 space-y-2 text-slate-600">
+                  <li><strong>กลุ่มประเทศคาบสมุทรบอลข่าน (ยุโรปใต้):</strong> ได้แก่ ประเทศโครเอเชีย, มาซิโดเนีย, คอซอวอ, สโลวีเนีย, บอสเนียและเฮอร์เซโกวีนา, เซอร์เบีย และแอลเบเนีย ซึ่งในอดีตมีลักษณะเป็นสังคมชนบทที่ประชากรนิยมทำเกษตรกรรมและเหมืองแร่ แต่ต่อมาได้พัฒนาเศรษฐกิจอย่างต่อเนื่อง จึงปรับเปลี่ยนมาประกอบอาชีพเชิงอุตสาหกรรม การให้บริการท่องเที่ยว หรือย้ายไปเป็นแรงงานในโรงงานอุตสาหกรรมในประเทศที่มีความเจริญมากกว่า ส่งผลให้กลายเป็นสังคมเมืองมากขึ้น</li>
+                  <li><strong>กลุ่มประเทศอดีตสหภาพโซเวียต (ยุโรปตะวันออก):</strong> หลังแยกประเทศเป็นเอกราชจากระบอบคอมมิวนิสต์ ได้เปิดรับวัฒนธรรม วิธีคิด และรูปแบบการดำเนินชีวิตจากยุโรปตะวันตกและสหรัฐอเมริกามากขึ้น ประกอบกับมีนักลงทุนต่างชาติเข้ามาทำธุรกิจ จึงส่งผลให้เกิดการพัฒนาในด้านต่าง ๆ และมีลักษณะที่เป็นสังคมเมืองมากขึ้นตามลำดับ</li>
+                </ul>
+
+                <h5 className="font-bold text-slate-900 pt-2">๓. ปัจจัยสนับสนุนการเติบโตของเมือง</h5>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600">
+                  <li><strong>ทำเลที่ตั้งและศูนย์กลางเศรษฐกิจ:</strong> บริเวณใกล้แม่น้ำและชายฝั่งทะเลเป็นทำเลที่เหมาะสมในการตั้งถิ่นฐาน มีประชากรอาศัยอยู่อย่างหนาแน่น จนพัฒนาขึ้นเป็นเมืองศูนย์กลางทางเศรษฐกิจ การค้า การลงทุน และแหล่งอุตสาหกรรมขนาดใหญ่</li>
+                  <li><strong>โครงข่ายคมนาคมทันสมัย:</strong> ยุโรปมีระบบคมนาคมขนส่งที่ครอบคลุมและมีประสิทธิภาพสูง ทั้งทางรถไฟความเร็วสูง ทางหลวงมาตรฐานเชื่อมระหว่างประเทศ เส้นทางเดินเรือพาณิชย์ และการคมนาคมทางอากาศที่คับคั่ง ช่วยสนับสนุนการขยายตัวของสังคมเมืองและการทำธุรกิจอย่างแพร่หลาย</li>
+                </ul>
+
+                {/* Interactive Activity: Urbanization Check */}
+                <div className="p-4 bg-white rounded-xl border border-purple-200 space-y-3 mt-4">
+                  <span className="text-xs font-bold text-purple-900">🎯 กิจกรรมเชิงโต้ตอบ: ลักษณะสำคัญของสังคมเมือง (Urbanization) ในทวีปยุโรปคือข้อใด?</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { text: "ประชากรส่วนใหญ่อาศัยและทำงานในเมือง มีเทคโนโลยีและอุตสาหกรรมสูง", correct: true },
+                      { text: "ประชากรทั้งหมดประกอบอาชีพเกษตรกรรมดั้งเดิมในชนบท", correct: false },
+                    ].map((opt, oIdx) => {
+                      const ansKey = 't3_s2_urban';
+                      const isSelected = quizAnswers[ansKey] === oIdx;
+                      const isSubmitted = quizSubmitted[ansKey];
+                      let btnC = "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100";
+                      if (isSubmitted) {
+                        if (opt.correct) btnC = "bg-emerald-100 border-emerald-300 text-emerald-900 font-bold";
+                        else if (isSelected) btnC = "bg-rose-100 border-rose-300 text-rose-900";
+                      } else if (isSelected) {
+                        btnC = "bg-purple-50 border-purple-300 text-purple-900 font-bold";
+                      }
+                      return (
+                        <button
+                          key={oIdx}
+                          disabled={isSubmitted}
+                          onClick={() => setQuizAnswers({ ...quizAnswers, [ansKey]: oIdx })}
+                          className={`p-2.5 rounded-xl border text-left text-xs transition ${btnC}`}
+                        >
+                          {opt.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!quizSubmitted['t3_s2_urban'] && quizAnswers['t3_s2_urban'] !== undefined && (
+                    <button
+                      onClick={() => {
+                        setQuizSubmitted({ ...quizSubmitted, t3_s2_urban: true });
+                        if (quizAnswers['t3_s2_urban'] === 0) soundManager.playCorrect();
+                        else soundManager.playWrong();
+                      }}
+                      className="bg-purple-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    >
+                      ตรวจคำตอบ
+                    </button>
+                  )}
+                  {quizSubmitted['t3_s2_urban'] && (
+                    <p className={`text-xs font-semibold ${quizAnswers['t3_s2_urban'] === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {quizAnswers['t3_s2_urban'] === 0 ? '🎉 ถูกต้องครับ! สังคมยุโรปส่วนใหญ่เป็นสังคมเมืองที่มีความเจริญและอุตสาหกรรมสูง' : '❌ ไม่ถูกต้อง คำตอบที่ถูกต้องคือ ประชากรส่วนใหญ่อาศัยและทำงานในเมือง มีเทคโนโลยีและอุตสาหกรรมสูง'}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeSubTab === 'migration' && (
+              <div className="space-y-4 animate-fadeIn">
+                <h4 className="font-bold text-sm sm:text-base text-purple-900">การอพยพย้ายถิ่น (Migration) ในทวีปยุโรป</h4>
+
+                <h5 className="font-bold text-slate-900">๑. การย้ายถิ่นฐานจากปัจจัยทางเศรษฐกิจและการรวมกลุ่มทางภูมิภาค</h5>
+                <ul className="list-disc pl-5 space-y-2 text-slate-600">
+                  <li><strong>การย้ายถิ่นภายในทวีป:</strong> สภาพปัญหาทางเศรษฐกิจและการรวมกลุ่มของสหภาพยุโรป (EU) ส่งผลให้ประชากรจากภูมิภาคยุโรปตะวันออก เช่น รัสเซีย ยูเครน เบลารุส และโปแลนด์ ย้ายเข้ามาตั้งถิ่นฐานและหางานทำในยุโรปตะวันตกและยุโรปใต้ที่มีความเจริญทางเศรษฐกิจมากกว่า</li>
+                  <li><strong>การย้ายถิ่นของแรงงานจากคาบสมุทรบอลข่าน:</strong> ประชากรในประเทศกลุ่มคาบสมุทรบอลข่าน (เช่น โครเอเชีย บอสเนียและเฮอร์เซโกวีนา เซอร์เบีย แอลเบเนีย) ปรับเปลี่ยนจากการทำเกษตรกรรมและเหมืองแร่ ย้ายไปเป็นแรงงานในโรงงานผลิตสินค้าในประเทศอิตาลีและประเทศในยุโรปตะวันตก</li>
+                </ul>
+
+                <h5 className="font-bold text-slate-900 pt-2">๒. วิกฤตผู้ลี้ภัยจากสงครามและความความขัดแย้งระหว่างประเทศ</h5>
+                <ul className="list-disc pl-5 space-y-2 text-slate-600">
+                  <li><strong>สงครามรัสเซีย-ยูเครน:</strong> ความขัดแย้งระหว่างรัสเซียกับยูเครนก่อให้เกิดวิกฤตผู้อพยพที่ทวีความรุนแรงที่สุดในทวีปยุโรปนับตั้งแต่สงครามโลกครั้งที่ ๒</li>
+                  <li><strong>จำนวนผู้ลี้ภัยชาวยูเครน:</strong> ใน พ.ศ. ๒๕๖๕ มีชาวยูเครนอพยพออกนอกประเทศมากกว่า ๕ ล้านคน และเพิ่มขึ้นสูงถึง ๘.๒ ล้านคน ใน พ.ศ. ๒๕๖๖</li>
+                  <li><strong>จุดหมายปลายทางของการอพยพ:</strong> ผู้ลี้ภัยชาวยูเครนข้ามแดนไปยังประเทศเพื่อนบ้านทางทิศตะวันตก (โปแลนด์, โรมาเนีย, สโลวาเกีย, ฮังการี, มอลโดวา) และทิศเหนือ (เบลารุส) โดยประเทศที่รับผู้ลี้ภัยมากที่สุดคือ รัสเซีย (ประมาณ ๒.๙ ล้านคน) และ โปแลนด์ (ประมาณ ๑.๖ ล้านคน)</li>
+                </ul>
+
+                <h5 className="font-bold text-slate-900 pt-2">๓. การอพยพย้ายถิ่นจากนอกทวีปยุโรป</h5>
+                <p>มีประชากรจากประเทศนอกทวีปยุโรป เช่น อิรัก, ลิเบีย, ไนจีเรีย, โซมาเลีย และซูดาน อพยพเข้ามายังทวีปยุโรปเป็นจำนวนมาก อันเนื่องมาจากปัญหาความยากจนและสถานการณ์ความขัดแย้งในประเทศต้นทาง</p>
+
+                {/* Interactive Activity: Migration & Refugee Check */}
+                <div className="p-4 bg-white rounded-xl border border-purple-200 space-y-3 mt-4">
+                  <span className="text-xs font-bold text-purple-900">🎯 กิจกรรมเชิงโต้ตอบ: สงครามระหว่างประเทศใดในยุโรปที่ก่อให้เกิดวิกฤตผู้ลี้ภัยครั้งใหญ่ที่สุดในปัจจุบัน?</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { text: "สงครามระหว่างรัสเซียกับยูเครน", correct: true },
+                      { text: "สงครามการค้าระหว่างประเทศในเอเชีย", correct: false },
+                    ].map((opt, oIdx) => {
+                      const ansKey = 't3_s2_migration';
+                      const isSelected = quizAnswers[ansKey] === oIdx;
+                      const isSubmitted = quizSubmitted[ansKey];
+                      let btnC = "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100";
+                      if (isSubmitted) {
+                        if (opt.correct) btnC = "bg-emerald-100 border-emerald-300 text-emerald-900 font-bold";
+                        else if (isSelected) btnC = "bg-rose-100 border-rose-300 text-rose-900";
+                      } else if (isSelected) {
+                        btnC = "bg-purple-50 border-purple-300 text-purple-900 font-bold";
+                      }
+                      return (
+                        <button
+                          key={oIdx}
+                          disabled={isSubmitted}
+                          onClick={() => setQuizAnswers({ ...quizAnswers, [ansKey]: oIdx })}
+                          className={`p-2.5 rounded-xl border text-left text-xs transition ${btnC}`}
+                        >
+                          {opt.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!quizSubmitted['t3_s2_migration'] && quizAnswers['t3_s2_migration'] !== undefined && (
+                    <button
+                      onClick={() => {
+                        setQuizSubmitted({ ...quizSubmitted, t3_s2_migration: true });
+                        if (quizAnswers['t3_s2_migration'] === 0) soundManager.playCorrect();
+                        else soundManager.playWrong();
+                      }}
+                      className="bg-purple-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    >
+                      ตรวจคำตอบ
+                    </button>
+                  )}
+                  {quizSubmitted['t3_s2_migration'] && (
+                    <p className={`text-xs font-semibold ${quizAnswers['t3_s2_migration'] === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {quizAnswers['t3_s2_migration'] === 0 ? '🎉 ถูกต้องครับ! สงครามรัสเซีย-ยูเครนก่อให้เกิดวิกฤตผู้ลี้ภัยครั้งใหญ่ที่สุดในยุโรป' : '❌ ไม่ถูกต้อง คำตอบที่ถูกต้องคือ สงครามระหว่างรัสเซียกับยูเครน'}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
