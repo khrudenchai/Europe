@@ -4150,6 +4150,15 @@ function Topic3Content({ step, quizAnswers, quizSubmitted, setQuizAnswers, setQu
                   <li><strong>ประเทศเบลเยียม:</strong> มีภาษาราชการ ๓ ภาษา ได้แก่ ภาษาฝรั่งเศส, ภาษาเยอรมัน และภาษาดัตช์</li>
                 </ul>
 
+                <div className="w-full rounded-xl overflow-hidden bg-white border border-slate-200 relative group my-3">
+                  <img
+                    src="https://drive.google.com/uc?export=download&id=1mKlo97pgmuEmiSwPwInUoqdlOMB-YPHI"
+                    alt="ภาพประกอบภาษาในทวีปยุโรป"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-[380px] object-contain mx-auto transition duration-300"
+                  />
+                </div>
+
                 {/* Interactive Activity: Language Grouping Check */}
                 <div className="p-4 bg-white rounded-xl border border-purple-200 space-y-3 mt-4">
                   <span className="text-xs font-bold text-purple-900">🎯 กิจกรรมเชิงโต้ตอบ: จัดกลุ่มภาษาอังกฤษและภาษาเยอรมัน จัดอยู่ในตระกูลภาษาใด?</span>
